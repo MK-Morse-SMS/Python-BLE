@@ -36,11 +36,11 @@ Python dependencies (see `requirements.txt`):
 
 | Package | Version |
 |---------|---------|
-| fastapi | 0.129.0 |
-| uvicorn | 0.41.0 |
-| pydantic | 2.12.5 |
-| bleak | 2.1.1 |
-| dbus-fast | 4.0.0 |
+| fastapi | 0.165.0 |
+| uvicorn | 0.55.0 |
+| pydantic | 2.14.4 |
+| bleak | 3.1.0 |
+| dbus-fast | 5.2.0 |
 
 ## Installation
 

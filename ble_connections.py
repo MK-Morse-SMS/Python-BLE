@@ -400,8 +400,12 @@ class BLEConnectionsManager:
             )
 
         try:
+            # AcquireNotify, bleak's default before 3.0.2. With StartNotify,
+            # every read of the characteristic also arrives as a notification.
             await _gatt_op(
-                client.start_notify(char_uuid, notification_handler),
+                client.start_notify(
+                    char_uuid, notification_handler, bluez={"use_start_notify": False}
+                ),
                 f"start_notify {mac}/{char_uuid}",
             )
         except HTTPException:
