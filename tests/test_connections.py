@@ -89,6 +89,19 @@ class TestConnecting(ConnectionsTestCase):
         self.assertEqual(self.state(A).missing_events, 1)
         self.assertEqual(self.mgr._stall_failures, 0)
 
+    async def test_not_found_backs_off_while_bluez_still_lists_the_device(self):
+        # bleak's cache kept the device after bluetoothd restarted, so every
+        # lookup finds it and every connect says it's gone.
+        self.bluez.present.add(A)
+        self.clients.default = "not_found"
+        with mock.patch.multiple(
+            ble_connections, RECONNECT_BASE_SECONDS=0.05, RECONNECT_MAX_SECONDS=0.05
+        ):
+            self.mgr.desire(A)
+            await asyncio.sleep(0.12)
+        self.assertLessEqual(len(self.clients.outcomes(A)), 3)
+        self.assertEqual(self.state(A).failures, {})
+
     async def test_link_up_timeout_retries_once(self):
         self.bluez.present.add(A)
         self.clients.scripts[A] = ["link_up_timeout"]
@@ -246,6 +259,18 @@ class TestAdapterRecovery(ConnectionsTestCase):
         self.clients.default = "ok"
         await wait_until(lambda: self.connected(A))
         self.assertEqual(self.mgr._resets_since_success, 0)
+
+
+class TestBluetoothdRestart(ConnectionsTestCase):
+    async def test_exits_when_bluetoothd_stops(self):
+        with mock.patch.object(os, "_exit") as exit_:
+            self.mgr.on_bluez_owner_changed(":1.42", "")
+        exit_.assert_called_once_with(1)
+
+    async def test_ignores_bluetoothd_starting(self):
+        with mock.patch.object(os, "_exit") as exit_:
+            self.mgr.on_bluez_owner_changed("", ":1.43")
+        exit_.assert_not_called()
 
 
 class TestScanStall(ConnectionsTestCase):

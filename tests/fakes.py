@@ -75,6 +75,8 @@ class FakeClient:
         self.connected = False
 
     async def connect(self):
+        # A real connect waits on D-Bus, letting other tasks run.
+        await asyncio.sleep(0)
         script = self.factory.scripts.get(self.device.address)
         step = script.pop(0) if script else self.factory.default
         self.factory.connects.append((self.device.address, step))

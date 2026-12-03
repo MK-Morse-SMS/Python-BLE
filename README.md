@@ -21,7 +21,7 @@ main.py               FastAPI application entry point & lifespan management
 ├── ble_scanner.py    BLE scanning loop (Bleak BleakScanner)
 ├── ble_connections.py  GATT connection management (Bleak BleakClient)
 ├── event_broadcaster.py  Async per-client queue for SSE fanout
-├── dbus_utils.py     BlueZ helpers: startup disconnect, RemoveDevice, adapter power, state lookups, bluetoothd restart
+├── dbus_utils.py     BlueZ helpers: startup disconnect, RemoveDevice, adapter power, state lookups, bluetoothd restart and watch
 ├── routes.py         FastAPI router defining all HTTP endpoints
 └── models.py         Pydantic request models
 ```
@@ -158,7 +158,8 @@ All endpoints are served under the base URL of the running service (e.g. `http:/
 
 One supervisor task in `ble_connections.py` makes every connect attempt and every recovery step, one at a time. It shares a lock with the scanner's session restarts, so a connect never runs while discovery is off. (Kernel 6.x BlueZ can't connect without an active scan.)
 
-- **Sensor not in BlueZ** (`device '...' not found`): not a failure. The supervisor waits for the sensor to advertise again. If it stays missing, the scan session is restarted after 60 s, then at doubling intervals up to every 30 minutes.
+- **Sensor not in BlueZ** (`device '...' not found`): not a failure. The supervisor waits for the sensor to advertise again. If it stays missing, the scan session is restarted after 60 s, then at doubling intervals up to every 30 minutes. A connect that BlueZ rejects as not found still waits out the sensor's reconnect delay, since bleak's cache may keep listing the device.
+- **bluetoothd stops or restarts**: every link and BlueZ object goes with it, but bleak doesn't notice: its clients still report connected and its cache keeps the old objects. pyble watches the `org.bluez` bus name and exits when its owner goes away, so the container restarts against the new bluetoothd.
 - **Failed connects** (timeouts, errors, connections that drop within 15 s): exponential backoff per sensor. Every 3rd failure in a row removes the sensor from BlueZ and restarts the scan; every 6th backs it off for 5 minutes.
 - **Adapter power-cycle**: only when no sensor has connected for 10 minutes despite at least 6 failed connects, and at most every 15 minutes. One failing sensor never resets the adapter while another is connected. After 2 resets with no connection in between, the process exits so the container restarts.
 - **Scan that won't start**: blocks every connect, so the rule above never trips. Seen with BlueZ 5.72 after a routine scan restart: every start fails with `org.bluez.Error.InProgress` and nothing is logged. A container restart doesn't clear it and an adapter power-cycle held for 3 minutes. After 2 minutes of failed starts, unless sensors are wanted and all of them are still connected, pyble restarts the host's Bluetooth service through systemd and exits, so the container restarts against the new bluetoothd. If bluetoothd started less than 15 minutes ago, or can't be restarted, the adapter is power-cycled instead, at most every 15 minutes.

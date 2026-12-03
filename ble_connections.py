@@ -573,6 +573,10 @@ class BLEConnectionsManager:
             st.last_attempt = {"outcome": kind, "duration_s": round(duration, 1), "error": error}
             if kind == "not_in_bluez":
                 self._mark_missing(st, error)
+                # bleak's cache listed the device a moment ago and may still,
+                # so _refresh_missing can't be trusted to hold off a retry.
+                now = time.monotonic()
+                st.next_attempt_at = now + self._reconnect_delay(st, now)
                 return
             self._record_failure(st, kind, error)
             phase = "after link up" if attempt.link_up else "before link up"
@@ -785,6 +789,20 @@ class BLEConnectionsManager:
             os._exit(1)
         async with self.radio_lock:
             await self._reset_adapter(reason)
+
+    def on_bluez_owner_changed(self, old_owner: str, new_owner: str) -> None:
+        """
+        bluetoothd went away under us. Every link and BlueZ object went with
+        it, but bleak's clients still report connected and its cache still
+        lists the old objects, so start over against the new bluetoothd.
+        """
+        if not old_owner:
+            return
+        logger.error(
+            f"bluetoothd stopped ({old_owner} -> {new_owner or 'none'}); "
+            "exiting for container restart"
+        )
+        os._exit(1)
 
     async def _recover_scan(self) -> None:
         # Holding the lock keeps the scanner from starting a session, but it may

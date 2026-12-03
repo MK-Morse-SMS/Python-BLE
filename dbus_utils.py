@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from bleak.backends.bluezdbus.manager import get_global_bluez_manager
 from bleak.backends.device import BLEDevice
@@ -22,6 +22,9 @@ SYSTEMD_SERVICE = "org.freedesktop.systemd1"
 SYSTEMD_PATH = "/org/freedesktop/systemd1"
 SYSTEMD_MANAGER_INTERFACE = "org.freedesktop.systemd1.Manager"
 BLUETOOTH_UNIT = "bluetooth.service"
+
+DBUS_SERVICE = "org.freedesktop.DBus"
+DBUS_PATH = "/org/freedesktop/DBus"
 
 
 async def disconnect_all_devices() -> None:
@@ -244,6 +247,55 @@ async def restart_bluetooth_service() -> None:
         )
     finally:
         bus.disconnect()
+
+
+async def watch_bluez_owner(on_change: Callable[[str, str], None]) -> MessageBus:
+    """
+    Call ``on_change(old_owner, new_owner)`` whenever the org.bluez bus name
+    changes hands, i.e. bluetoothd stops or starts. bleak only drops its cached
+    BlueZ objects when its own D-Bus connection is lost, so it misses this.
+
+    :return: The bus carrying the watch; it lasts while the bus is connected.
+    """
+    return await watch_name_owner(BLUEZ_SERVICE, on_change)
+
+
+async def watch_name_owner(
+    name: str, on_change: Callable[[str, str], None], bus_type: BusType = BusType.SYSTEM
+) -> MessageBus:
+    """``watch_bluez_owner`` for any bus name."""
+    bus = await MessageBus(bus_type=bus_type).connect()
+
+    def handler(message: Message) -> None:
+        if (
+            message.message_type == MessageType.SIGNAL
+            and message.member == "NameOwnerChanged"
+            and message.body
+            and message.body[0] == name
+        ):
+            on_change(message.body[1], message.body[2])
+
+    bus.add_message_handler(handler)
+    try:
+        reply = await bus.call(
+            Message(
+                destination=DBUS_SERVICE,
+                path=DBUS_PATH,
+                interface=DBUS_SERVICE,
+                member="AddMatch",
+                signature="s",
+                body=[
+                    f"type='signal',sender='{DBUS_SERVICE}',interface='{DBUS_SERVICE}',"
+                    f"member='NameOwnerChanged',arg0='{name}'"
+                ],
+            )
+        )
+        if reply.message_type == MessageType.ERROR:
+            raise DBusError(reply.error_name, reply.body[0] if reply.body else "")
+    except BaseException:
+        bus.disconnect()
+        raise
+    return bus
 
 # The helpers below read bleak's in-process mirror of BlueZ's object tree
 # (BlueZManager._properties / _adapters). bleak keeps it current from D-Bus

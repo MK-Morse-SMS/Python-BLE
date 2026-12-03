@@ -7,7 +7,7 @@ from bleak.backends.device import BLEDevice
 
 from event_broadcaster import EventBroadcaster
 
-from dbus_utils import adapter_state, disconnect_all_devices
+from dbus_utils import adapter_state, disconnect_all_devices, watch_bluez_owner
 from ble_scanner import BLEScanner
 from ble_connections import BLEConnectionsManager
 
@@ -47,6 +47,7 @@ class BLEManager:
         self.connections.scan_failing_for = self.scanner.failing_for
 
         self.scanner.set_device_found_callback(self.handle_device_found)
+        self._bluez_watch = None
 
     def handle_device_found(self, device: BLEDevice, rssi: Optional[int]) -> None:
         """
@@ -63,6 +64,13 @@ class BLEManager:
         environment, then start the connection supervisor.
         """
         try:
+            self._bluez_watch = await asyncio.wait_for(
+                watch_bluez_owner(self.connections.on_bluez_owner_changed),
+                STARTUP_DISCONNECT_TIMEOUT_SECONDS,
+            )
+        except Exception as e:
+            logger.warning(f"Could not watch for bluetoothd restarts: {e}")
+        try:
             await asyncio.wait_for(
                 disconnect_all_devices(), STARTUP_DISCONNECT_TIMEOUT_SECONDS
             )
@@ -75,6 +83,8 @@ class BLEManager:
         await self.connections.stop()
         await self.connections.disconnect_all()
         await self.scanner.stop_scan()
+        if self._bluez_watch is not None:
+            self._bluez_watch.disconnect()
 
     async def start_scan(self, service_uuids: List[str]) -> Mapping[str, Any]:
         """
